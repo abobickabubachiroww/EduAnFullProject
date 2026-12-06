@@ -1,0 +1,10 @@
+
+services:
+  frontend:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: eduanalytics-frontend
+    ports:
+      - "8081:80"
+    restart: unless-stopped
