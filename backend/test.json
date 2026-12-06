@@ -1,0 +1,19 @@
+{
+  "risk_zone": "normal",
+  "risk_percent": 44.935179471805505,
+  "Age": 22.1,
+  "Gender": "female",
+  "Internet_Access": true,
+  "Study_Hours_per_Day": 4.74,
+  "Attendance_Rate": 83.8,
+  "Assignment_Delay_Days": 2,
+  "Travel_Time_Minutes": 47.5,
+  "Part_Time_Job": false,
+  "Scholarship": false,
+  "Stress_Index": 5.4,
+  "Semester_GPA": 0.98,
+  "CGPA": 0.98,
+  "Student_ID": "6015",
+  "Semester": 1,
+  "Department": "Science"
+}
