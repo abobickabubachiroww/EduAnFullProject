@@ -79,10 +79,6 @@
         {{ student.Assignment_Delay_Days }} дн.
       </div>
     </q-card-section>
-
-    <q-card-actions align="right" class="q-pt-none">
-      <q-btn flat dense label="Подробнее" color="primary" :to="`/students/${student.Student_ID}`" />
-    </q-card-actions>
   </q-card>
 </template>
 

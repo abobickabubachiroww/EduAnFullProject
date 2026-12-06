@@ -145,7 +145,7 @@ async function deleteData(value) {
   deleteLoading.value = true
 
   const payload = {
-    Student_ID: value,
+    Student_ID: String(value),
   }
 
   try {
