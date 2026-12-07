@@ -91,7 +91,7 @@ import StatusPie from '@/components/StatusPie.vue'
 import { computed, ref, onMounted } from 'vue'
 import { colors } from 'quasar'
 
-const API_URL = 'http://127.0.0.1:8000'
+const API_URL = '/api'
 
 const dashboardData = ref(null)
 

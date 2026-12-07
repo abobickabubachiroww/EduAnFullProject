@@ -109,7 +109,7 @@ import { useQuasar } from 'quasar'
 
 const $q = useQuasar()
 
-const API_URL = 'http://127.0.0.1:8000'
+const API_URL = '/api'
 
 // Удаление студента
 const deleteLoading = ref(false)

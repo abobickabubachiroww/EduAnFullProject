@@ -125,7 +125,7 @@
 import { ref, computed } from 'vue'
 import predictPersonalForm from '@/components/predict/predictPersonalForm.vue'
 
-const API_URL = 'http://127.0.0.1:8000'
+const API_URL = '/api'
 
 const predictionData = ref(null)
 const loading = ref(false)

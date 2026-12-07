@@ -44,7 +44,7 @@ import { ref, onMounted } from 'vue'
 import searchForm from '@/components/searchForm.vue'
 import StudentCard from '@/components/StudentCard.vue'
 
-const API_URL = 'http://127.0.0.1:8000'
+const API_URL = '/api'
 
 const studentsData = ref([])
 const loading = ref(false)

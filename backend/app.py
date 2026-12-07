@@ -120,7 +120,7 @@ app = FastAPI(title="Student Dropout Demo API", version="0.2.0", lifespan=lifesp
 cors_origins = [
     origin.strip()
     for origin in os.environ.get(
-        "CORS_ORIGINS", "http://localhost:9000,http://127.0.0.1:9000",
+        "CORS_ORIGINS", "http://localhost:8081,http://127.0.0.1:9000",
     ).split(",")
     if origin.strip()
 ]

@@ -5,7 +5,7 @@ services:
       dockerfile: Dockerfile
     container_name: eduanalytics-backend
     ports:
-      - "8000:8000"
+      - '8000:8000'
     volumes:
       - backend_data:/app/storage
     restart: unless-stopped
@@ -26,7 +26,7 @@ services:
       dockerfile: Dockerfile
     container_name: eduanalytics-frontend
     ports:
-      - "8081:80"
+      - '8081:80'
     depends_on:
       backend:
         condition: service_healthy
