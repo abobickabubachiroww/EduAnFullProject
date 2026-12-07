@@ -84,6 +84,35 @@ class APIIntegrationTest(unittest.TestCase):
                     self.assertEqual(dashboard["total_students"], remaining)
                     self.assertEqual(self.assert_ok(client.get("/datasets/imports"))["total"], 5)
 
+    def test_migrate_import_totals_preserving_history_and_retries(self):
+        student = Student(**EXAMPLE, Department="Science", Semester=2)
+        with tempfile.TemporaryDirectory() as directory:
+            store = StudentStore(Path(directory) / "legacy.sqlite3")
+            seed = Path(directory) / "missing.csv"
+            with store.connect() as connection:
+                connection.execute("CREATE TABLE settings (key TEXT PRIMARY KEY NOT NULL)")
+                connection.execute("INSERT INTO settings VALUES ('seed_v3')")
+            store.initialize(seed)
+            retry = ("demo-import", "fingerprint")
+            expected, created = store.import_students("students.csv", [student], retry)
+            self.assertTrue(created)
+            self.assertEqual(expected["rows_total"], 1)
+            with store.connect() as connection:
+                connection.execute("ALTER TABLE dataset_imports ADD COLUMN rows_total INTEGER NOT NULL DEFAULT 0")
+                connection.execute("UPDATE dataset_imports SET rows_total = rows_inserted + rows_updated")
+
+            store.initialize(seed)
+            store.initialize(seed)
+
+            self.assertEqual(store.get_import(expected["id"]), expected)
+            self.assertEqual(store.list_imports(0, 100), {"total": 1, "imports": [expected]})
+            self.assertEqual(store.import_students("students.csv", [student], retry), (expected, False))
+            with store.connect() as connection:
+                columns = {row["name"] for row in connection.execute("PRAGMA table_info(dataset_imports)")}
+                self.assertNotIn("rows_total", columns)
+                self.assertEqual(connection.execute("PRAGMA foreign_key_check").fetchall(), [])
+                self.assertEqual(connection.execute("SELECT last_import_id FROM students").fetchone()[0], expected["id"])
+
     def test_import_retry_and_resource_routes(self):
         row = {**EXAMPLE, "Department": "Arts", "Semester": 2}
         del row["Student_ID"]
@@ -107,6 +136,7 @@ class APIIntegrationTest(unittest.TestCase):
                     self.assertEqual(created.status_code, 201, created.text)
                     url = created.headers["Location"]
                     self.assertEqual(self.assert_ok(client.get(url)), created.json())
+                    self.assertEqual(created.json()["rows_total"], 1)
                     self.assertEqual(created.json()["rows_inserted"], 1)
                     self.assertEqual(client.get("/datasets/imports/9999").status_code, 404)
                 with TestClient(app) as client:
@@ -180,8 +210,8 @@ class APIIntegrationTest(unittest.TestCase):
         history = self.assert_ok(client.get("/datasets/imports", params={"limit": 2}))
         self.assertEqual(history["total"], 3)
         self.assertEqual(
-            [(entry["rows_inserted"], entry["rows_updated"]) for entry in history["imports"]],
-            [(0, 1), (1, 0)],
+            [(entry["rows_total"], entry["rows_inserted"], entry["rows_updated"]) for entry in history["imports"]],
+            [(1, 0, 1), (1, 1, 0)],
         )
 
         workbook = Workbook()
