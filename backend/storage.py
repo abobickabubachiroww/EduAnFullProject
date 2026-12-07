@@ -20,6 +20,17 @@ STUDENT_SELECT = ", ".join(
     + ['d.code AS "Department"']
 )
 STUDENTS_FROM = " FROM students s JOIN departments d ON d.id = s.department_id"
+IMPORT_COLUMNS = "id, filename, imported_at, rows_inserted, rows_updated"
+IMPORT_SELECT = f"SELECT {IMPORT_COLUMNS}, rows_inserted + rows_updated AS rows_total FROM dataset_imports"
+IMPORT_TABLE = """
+    CREATE TABLE IF NOT EXISTS {table} (
+        id INTEGER PRIMARY KEY,
+        filename TEXT NOT NULL,
+        imported_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+        rows_inserted INTEGER NOT NULL CHECK (rows_inserted >= 0),
+        rows_updated INTEGER NOT NULL CHECK (rows_updated >= 0)
+    )
+"""
 INDICATORS_SELECT = """
     SELECT ROUND(AVG(s.stress_index), 3) AS average_stress_index,
         ROUND(AVG(s.attendance_rate), 3) AS average_attendance_rate,
@@ -61,6 +72,7 @@ class StudentStore:
     def initialize(self, seed: Path):
         self.path.parent.mkdir(parents=True, exist_ok=True)
         with self.connect() as connection:
+            self._migrate_import_totals(connection)
             connection.execute("BEGIN IMMEDIATE")
             connection.execute("CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY NOT NULL)")
             columns = {row["name"] for row in connection.execute("PRAGMA table_info(students)")}
@@ -82,17 +94,7 @@ class StudentStore:
                 (department.value, "Computer Science" if department == DepartmentValue.cs else department.value)
                 for department in DepartmentValue
             ])
-            connection.execute("""
-                CREATE TABLE IF NOT EXISTS dataset_imports (
-                    id INTEGER PRIMARY KEY,
-                    filename TEXT NOT NULL,
-                    imported_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
-                    rows_total INTEGER NOT NULL CHECK (rows_total >= 0),
-                    rows_inserted INTEGER NOT NULL CHECK (rows_inserted >= 0),
-                    rows_updated INTEGER NOT NULL CHECK (rows_updated >= 0),
-                    CHECK (rows_total = rows_inserted + rows_updated)
-                )
-            """)
+            connection.execute(IMPORT_TABLE.format(table="dataset_imports"))
             connection.execute("""
                 CREATE TABLE IF NOT EXISTS dataset_import_keys (
                     key TEXT PRIMARY KEY NOT NULL,
@@ -141,6 +143,32 @@ class StudentStore:
                 self._record_import(connection, seed.name, student_records(frame))
 
     @staticmethod
+    def _migrate_import_totals(connection: sqlite3.Connection):
+        if not any(row["name"] == "rows_total" for row in connection.execute("PRAGMA table_info(dataset_imports)")):
+            return
+
+        # SQLite requires foreign keys to be disabled outside the rebuild transaction.
+        connection.execute("PRAGMA foreign_keys = OFF")
+        try:
+            with connection:
+                connection.execute("BEGIN IMMEDIATE")
+                columns = {row["name"] for row in connection.execute("PRAGMA table_info(dataset_imports)")}
+                if "rows_total" not in columns:
+                    return
+
+                connection.execute(IMPORT_TABLE.format(table="dataset_imports_new"))
+                connection.execute(f"""
+                    INSERT INTO dataset_imports_new ({IMPORT_COLUMNS})
+                    SELECT {IMPORT_COLUMNS} FROM dataset_imports
+                """)
+                connection.execute("DROP TABLE dataset_imports")
+                connection.execute("ALTER TABLE dataset_imports_new RENAME TO dataset_imports")
+                if connection.execute("PRAGMA foreign_key_check").fetchone() is not None:
+                    raise sqlite3.IntegrityError("Foreign key violation after rebuilding the import log")
+        finally:
+            connection.execute("PRAGMA foreign_keys = ON")
+
+    @staticmethod
     def _upsert(connection: sqlite3.Connection, students: list[Student], import_id: int | None):
         departments = {row["code"]: row["id"] for row in connection.execute("SELECT id, code FROM departments")}
         columns = (*STUDENT_FIELDS.values(), "department_id", "last_import_id")
@@ -158,19 +186,19 @@ class StudentStore:
     def _record_import(self, connection: sqlite3.Connection, filename: str, students: list[Student]):
         before = connection.execute("SELECT COUNT(*) FROM students").fetchone()[0]
         result = connection.execute("""
-            INSERT INTO dataset_imports (filename, rows_total, rows_inserted, rows_updated)
-            VALUES (?, 0, 0, 0)
+            INSERT INTO dataset_imports (filename, rows_inserted, rows_updated)
+            VALUES (?, 0, 0)
         """, (filename,))
         self._upsert(connection, students, result.lastrowid)
         inserted = connection.execute("SELECT COUNT(*) FROM students").fetchone()[0] - before
         connection.execute("""
-            UPDATE dataset_imports SET rows_total = ?, rows_inserted = ?, rows_updated = ? WHERE id = ?
-        """, (len(students), inserted, len(students) - inserted, result.lastrowid))
+            UPDATE dataset_imports SET rows_inserted = ?, rows_updated = ? WHERE id = ?
+        """, (inserted, len(students) - inserted, result.lastrowid))
         return result.lastrowid
 
     @staticmethod
     def _get_import(connection: sqlite3.Connection, import_id: int):
-        row = connection.execute("SELECT * FROM dataset_imports WHERE id = ?", (import_id,)).fetchone()
+        row = connection.execute(f"{IMPORT_SELECT} WHERE id = ?", (import_id,)).fetchone()
         return dict(row) if row is not None else None
 
     def get_import(self, import_id: int):
@@ -202,10 +230,7 @@ class StudentStore:
         with self.connect() as connection:
             connection.execute("BEGIN")
             total = connection.execute("SELECT COUNT(*) FROM dataset_imports").fetchone()[0]
-            rows = connection.execute("""
-                SELECT id, filename, imported_at, rows_total, rows_inserted, rows_updated
-                FROM dataset_imports ORDER BY id DESC LIMIT ? OFFSET ?
-            """, (limit, offset)).fetchall()
+            rows = connection.execute(f"{IMPORT_SELECT} ORDER BY id DESC LIMIT ? OFFSET ?", (limit, offset)).fetchall()
         return {"total": total, "imports": [dict(row) for row in rows]}
 
     @staticmethod
