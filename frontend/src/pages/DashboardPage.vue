@@ -75,7 +75,7 @@
       </div>
       <div class="col-6 col-md-3">
         <StatCard
-          title="Ср. трудозатраты(час/работу) "
+          title="Среднее время задержки заданий"
           :value="average_assignment_delay_days"
           icon="schedule"
         />
