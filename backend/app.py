@@ -1,5 +1,6 @@
 import os
 from contextlib import asynccontextmanager
+from hashlib import sha256
 from io import BytesIO
 from pathlib import Path
 from typing import Annotated, Literal
@@ -7,12 +8,12 @@ from zipfile import BadZipFile, ZipFile
 
 import joblib
 import pandas as pd
-from fastapi import FastAPI, File, HTTPException, Query, Request, UploadFile
+from fastapi import FastAPI, File, Header, HTTPException, Query, Request, Response, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 
 from dataset import DEFAULT_DATA, STUDENT_COLUMNS, feature_frame, student_records
-from storage import DeleteSelection, StudentStore
+from storage import DeleteSelection, ImportConflict, StudentStore
 from student_schema import Department, RiskZone, Student, StudentFeatures, risk_zone
 
 
@@ -51,6 +52,56 @@ class StudentPage(BaseModel):
     students: list[ScoredStudent]
 
 
+class DepartmentSummary(BaseModel):
+    department: Department
+    total: int
+    at_risk: int
+
+
+class DashboardIndicators(BaseModel):
+    average_stress_index: float | None
+    average_attendance_rate: float | None
+    average_semester_gpa: float | None
+    average_cgpa: float | None
+    average_assignment_delay_days: float | None
+    average_study_hours_per_day: float | None
+    part_time_job_percent: float | None
+
+
+class Dashboard(BaseModel):
+    total_students: int
+    normal_students: int
+    risk_students: int
+    critical_students: int
+    indicators: DashboardIndicators
+    departments: list[DepartmentSummary]
+
+
+class DatasetImport(BaseModel):
+    id: int
+    filename: str
+    imported_at: str
+    rows_total: int
+    rows_inserted: int
+    rows_updated: int
+
+
+class ImportPage(BaseModel):
+    total: int
+    imports: list[DatasetImport]
+
+
+class ImportResult(BaseModel):
+    imported: int
+
+
+class DeleteResult(BaseModel):
+    deleted: int
+
+
+ImportKey = Annotated[str | None, Header(alias="Idempotency-Key", min_length=1, max_length=128)]
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     model_path = Path(os.environ.get("MODEL_PATH", "artifacts/model_v3.joblib"))
@@ -67,15 +118,19 @@ async def lifespan(app: FastAPI):
 app = FastAPI(title="Student Dropout Demo API", version="0.2.0", lifespan=lifespan)
 
 cors_origins = [
-    "http://localhost:9000",
-    "http://127.0.0.1:9000",
+    origin.strip()
+    for origin in os.environ.get(
+        "CORS_ORIGINS", "http://localhost:9000,http://127.0.0.1:9000",
+    ).split(",")
+    if origin.strip()
 ]
 
 app.add_middleware(
     CORSMiddleware,
     allow_origins=cors_origins,
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_methods=["GET", "POST", "DELETE"],
+    allow_headers=["Content-Type", "Idempotency-Key"],
+    expose_headers=["Location"],
 )
 
 
@@ -133,7 +188,7 @@ def score_students(request: Request, students: list[Student]):
     return data
 
 
-@app.get("/dashboard")
+@app.get("/dashboard", response_model=Dashboard)
 def dashboard(request: Request, semester: SemesterFilter = None, department: DepartmentFilter = None):
     students, indicators = request.app.state.students.dashboard_data(*cohort_filters(semester, department))
     data = score_students(request, students)
@@ -191,7 +246,13 @@ def risks(
     return student_page(data[data["risk_zone"].ne(RiskZone.normal)], offset, limit)
 
 
-@app.post("/students/delete")
+@app.delete("/students/{student_id:path}", status_code=204)
+def delete_student(student_id: str, request: Request):
+    delete_from_store(request, "student_id", student_id)
+    return Response(status_code=204)
+
+
+@app.post("/students/delete", response_model=DeleteResult)
 def delete_students(selection: DeleteSelection, request: Request):
     selectors = [
         ("student_id", selection.Student_ID),
@@ -202,19 +263,50 @@ def delete_students(selection: DeleteSelection, request: Request):
     if len(specified) != 1:
         raise HTTPException(422, "Specify exactly one of Student_ID, Department, Semester.")
     column, value = specified[0]
+    return {"deleted": delete_from_store(request, column, value)}
+
+
+def delete_from_store(
+    request: Request, column: Literal["student_id", "department", "semester"], value: str | int,
+) -> int:
     deleted = request.app.state.students.delete(column, value)
     if column == "student_id" and deleted == 0:
         raise HTTPException(404, "Student not found.")
-    return {"deleted": deleted}
+    return deleted
 
 
-@app.get("/datasets/imports")
+@app.get("/datasets/imports", response_model=ImportPage)
 def dataset_imports(request: Request, offset: int = Query(0, ge=0), limit: int = Query(100, ge=1, le=1000)):
     return request.app.state.students.list_imports(offset, limit)
 
 
-@app.post("/datasets/import")
-def import_dataset(request: Request, file: Annotated[UploadFile, File()]):
+@app.get("/datasets/imports/{import_id}", response_model=DatasetImport)
+def dataset_import(import_id: int, request: Request):
+    record = request.app.state.students.get_import(import_id)
+    if record is None:
+        raise HTTPException(404, "Import not found.")
+    return record
+
+
+@app.post("/datasets/imports", response_model=DatasetImport, status_code=201,
+          responses={200: {"model": DatasetImport}})
+def create_dataset_import(
+    request: Request, response: Response, file: Annotated[UploadFile, File()], key: ImportKey = None,
+):
+    record, created = save_dataset_import(request, file, key)
+    response.headers["Location"] = str(request.url_for("dataset_import", import_id=record["id"]).path)
+    if not created:
+        response.status_code = 200
+    return record
+
+
+@app.post("/datasets/import", response_model=ImportResult)
+def import_dataset(request: Request, file: Annotated[UploadFile, File()], key: ImportKey = None):
+    record, _ = save_dataset_import(request, file, key)
+    return {"imported": record["rows_total"]}
+
+
+def save_dataset_import(request: Request, file: UploadFile, key: str | None):
     filename = Path((file.filename or "").replace("\\", "/")).name
     suffix = Path(filename).suffix.lower()
     if suffix not in {".csv", ".xlsx"}:
@@ -238,5 +330,11 @@ def import_dataset(request: Request, file: Annotated[UploadFile, File()]):
         raise HTTPException(422, str(exc)) from exc
     except (BadZipFile, KeyError, OSError, SyntaxError) as exc:
         raise HTTPException(422, "Could not read the spreadsheet.") from exc
-    request.app.state.students.import_students(filename, records)
-    return {"imported": len(records)}
+    retry = None
+    if key is not None:
+        fingerprint = sha256(filename.encode("utf-8") + b"\0" + contents).hexdigest()
+        retry = (key, fingerprint)
+    try:
+        return request.app.state.students.import_students(filename, records, retry)
+    except ImportConflict as exc:
+        raise HTTPException(409, "Idempotency-Key already used for a different file.") from exc

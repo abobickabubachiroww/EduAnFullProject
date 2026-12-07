@@ -84,6 +84,50 @@ class APIIntegrationTest(unittest.TestCase):
                     self.assertEqual(dashboard["total_students"], remaining)
                     self.assertEqual(self.assert_ok(client.get("/datasets/imports"))["total"], 5)
 
+    def test_import_retry_and_resource_routes(self):
+        row = {**EXAMPLE, "Department": "Arts", "Semester": 2}
+        del row["Student_ID"]
+        stream = StringIO()
+        writer = csv.DictWriter(stream, row.keys())
+        writer.writeheader()
+        writer.writerow(row)
+        content = stream.getvalue()
+        headers = {"Idempotency-Key": "demo-import"}
+        files = {"file": ("students.csv", content)}
+
+        with tempfile.TemporaryDirectory() as directory:
+            seed = Path(directory) / "seed.csv"
+            seed.write_text("Student_ID," + content.splitlines()[0] + "\nseed," + content.splitlines()[1] + "\n")
+            with patch.dict(os.environ, {
+                "STUDENT_DB_PATH": str(Path(directory) / "students.sqlite3"),
+                "STUDENT_SEED_PATH": str(seed),
+            }):
+                with TestClient(app) as client:
+                    created = client.post("/datasets/imports", files=files, headers=headers)
+                    self.assertEqual(created.status_code, 201, created.text)
+                    url = created.headers["Location"]
+                    self.assertEqual(self.assert_ok(client.get(url)), created.json())
+                    self.assertEqual(created.json()["rows_inserted"], 1)
+                    self.assertEqual(client.get("/datasets/imports/9999").status_code, 404)
+                with TestClient(app) as client:
+                    replay = client.post("/datasets/imports", files=files, headers=headers)
+                    self.assertEqual(self.assert_ok(replay), created.json())
+                    self.assertEqual(replay.headers["Location"], url)
+                    legacy = client.post("/datasets/import", files=files, headers=headers)
+                    self.assertEqual(self.assert_ok(legacy), {"imported": 1})
+                    conflict = client.post(
+                        "/datasets/imports", files={"file": ("different.csv", content)}, headers=headers,
+                    )
+                    self.assertEqual(conflict.status_code, 409, conflict.text)
+                    self.assertEqual(self.assert_ok(client.get("/datasets/imports"))["total"], 2)
+                    page = self.assert_ok(client.get("/students"))
+                    self.assertEqual(page["total"], 2)
+                    student_id = next(item["Student_ID"] for item in page["students"] if item["Student_ID"] != "seed")
+                    deleted = client.delete(f"/students/{student_id}")
+                    self.assertEqual(deleted.status_code, 204, deleted.text)
+                    self.assertEqual(deleted.content, b"")
+                    self.assertEqual(client.delete(f"/students/{student_id}").status_code, 404)
+
     def check_prediction(self, client):
         self.assertEqual(self.assert_ok(client.get("/health")), {"status": "ok"})
         prediction = self.assert_ok(client.post("/predict", json=EXAMPLE))

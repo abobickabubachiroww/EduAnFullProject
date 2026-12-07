@@ -39,6 +39,10 @@ class DeleteSelection(BaseModel):
     Semester: int | None = Field(default=None, ge=1, le=4)
 
 
+class ImportConflict(Exception):
+    pass
+
+
 class StudentStore:
     def __init__(self, path: Path):
         self.path = path
@@ -87,6 +91,13 @@ class StudentStore:
                     rows_inserted INTEGER NOT NULL CHECK (rows_inserted >= 0),
                     rows_updated INTEGER NOT NULL CHECK (rows_updated >= 0),
                     CHECK (rows_total = rows_inserted + rows_updated)
+                )
+            """)
+            connection.execute("""
+                CREATE TABLE IF NOT EXISTS dataset_import_keys (
+                    key TEXT PRIMARY KEY NOT NULL,
+                    fingerprint TEXT NOT NULL,
+                    import_id INTEGER NOT NULL REFERENCES dataset_imports(id)
                 )
             """)
             connection.execute("""
@@ -155,11 +166,37 @@ class StudentStore:
         connection.execute("""
             UPDATE dataset_imports SET rows_total = ?, rows_inserted = ?, rows_updated = ? WHERE id = ?
         """, (len(students), inserted, len(students) - inserted, result.lastrowid))
+        return result.lastrowid
 
-    def import_students(self, filename: str, students: list[Student]):
+    @staticmethod
+    def _get_import(connection: sqlite3.Connection, import_id: int):
+        row = connection.execute("SELECT * FROM dataset_imports WHERE id = ?", (import_id,)).fetchone()
+        return dict(row) if row is not None else None
+
+    def get_import(self, import_id: int):
+        with self.connect() as connection:
+            return self._get_import(connection, import_id)
+
+    def import_students(self, filename: str, students: list[Student], retry: tuple[str, str] | None = None):
         with self.connect() as connection:
             connection.execute("BEGIN IMMEDIATE")
-            self._record_import(connection, filename, students)
+            if retry is not None:
+                key, fingerprint = retry
+                previous = connection.execute(
+                    "SELECT fingerprint, import_id FROM dataset_import_keys WHERE key = ?", (key,)
+                ).fetchone()
+                if previous is not None:
+                    if previous["fingerprint"] != fingerprint:
+                        raise ImportConflict
+                    return self._get_import(connection, previous["import_id"]), False
+
+            import_id = self._record_import(connection, filename, students)
+            if retry is not None:
+                connection.execute(
+                    "INSERT INTO dataset_import_keys (key, fingerprint, import_id) VALUES (?, ?, ?)",
+                    (*retry, import_id),
+                )
+            return self._get_import(connection, import_id), True
 
     def list_imports(self, offset: int, limit: int):
         with self.connect() as connection:
