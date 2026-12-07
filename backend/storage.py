@@ -39,6 +39,10 @@ class DeleteSelection(BaseModel):
     Semester: int | None = Field(default=None, ge=1, le=4)
 
 
+class ImportConflict(Exception):
+    pass
+
+
 class StudentStore:
     def __init__(self, path: Path):
         self.path = path
@@ -58,9 +62,15 @@ class StudentStore:
         self.path.parent.mkdir(parents=True, exist_ok=True)
         with self.connect() as connection:
             connection.execute("BEGIN IMMEDIATE")
+            connection.execute("CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY NOT NULL)")
             columns = {row["name"] for row in connection.execute("PRAGMA table_info(students)")}
+            upgrade_grades = connection.execute(
+                "INSERT OR IGNORE INTO settings VALUES ('grades_up_to_5')"
+            ).rowcount and columns and "payload" not in columns
             if "payload" in columns:
                 connection.execute("ALTER TABLE students RENAME TO students_legacy")
+            elif upgrade_grades:
+                connection.execute("ALTER TABLE students RENAME TO students_grade_legacy")
             connection.execute("""
                 CREATE TABLE IF NOT EXISTS departments (
                     id INTEGER PRIMARY KEY,
@@ -84,6 +94,13 @@ class StudentStore:
                 )
             """)
             connection.execute("""
+                CREATE TABLE IF NOT EXISTS dataset_import_keys (
+                    key TEXT PRIMARY KEY NOT NULL,
+                    fingerprint TEXT NOT NULL,
+                    import_id INTEGER NOT NULL REFERENCES dataset_imports(id)
+                )
+            """)
+            connection.execute("""
                 CREATE TABLE IF NOT EXISTS students (
                     student_id TEXT PRIMARY KEY NOT NULL,
                     department_id INTEGER NOT NULL REFERENCES departments(id),
@@ -98,17 +115,22 @@ class StudentStore:
                     part_time_job INTEGER NOT NULL CHECK (part_time_job IN (0, 1)),
                     scholarship INTEGER NOT NULL CHECK (scholarship IN (0, 1)),
                     stress_index REAL CHECK (stress_index BETWEEN 1 AND 10),
-                    semester_gpa REAL NOT NULL CHECK (semester_gpa BETWEEN 0 AND 4),
-                    cgpa REAL NOT NULL CHECK (cgpa BETWEEN 0 AND 4),
+                    semester_gpa REAL NOT NULL CHECK (semester_gpa BETWEEN 0 AND 5),
+                    cgpa REAL NOT NULL CHECK (cgpa BETWEEN 0 AND 5),
                     last_import_id INTEGER REFERENCES dataset_imports(id)
                 )
             """)
+            if upgrade_grades:
+                fields = ", ".join((*STUDENT_FIELDS.values(), "department_id", "last_import_id"))
+                connection.execute(
+                    f"INSERT INTO students ({fields}) SELECT {fields} FROM students_grade_legacy"
+                )
+                connection.execute("DROP TABLE students_grade_legacy")
             connection.execute("""
                 CREATE INDEX IF NOT EXISTS students_department_course
                 ON students(department_id, course_year)
             """)
             connection.execute("CREATE INDEX IF NOT EXISTS students_course ON students(course_year)")
-            connection.execute("CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY NOT NULL)")
             if "payload" in columns:
                 previous = connection.execute("SELECT payload FROM students_legacy")
                 self._upsert(connection, [Student.model_validate_json(row["payload"]) for row in previous], None)
@@ -144,11 +166,37 @@ class StudentStore:
         connection.execute("""
             UPDATE dataset_imports SET rows_total = ?, rows_inserted = ?, rows_updated = ? WHERE id = ?
         """, (len(students), inserted, len(students) - inserted, result.lastrowid))
+        return result.lastrowid
 
-    def import_students(self, filename: str, students: list[Student]):
+    @staticmethod
+    def _get_import(connection: sqlite3.Connection, import_id: int):
+        row = connection.execute("SELECT * FROM dataset_imports WHERE id = ?", (import_id,)).fetchone()
+        return dict(row) if row is not None else None
+
+    def get_import(self, import_id: int):
+        with self.connect() as connection:
+            return self._get_import(connection, import_id)
+
+    def import_students(self, filename: str, students: list[Student], retry: tuple[str, str] | None = None):
         with self.connect() as connection:
             connection.execute("BEGIN IMMEDIATE")
-            self._record_import(connection, filename, students)
+            if retry is not None:
+                key, fingerprint = retry
+                previous = connection.execute(
+                    "SELECT fingerprint, import_id FROM dataset_import_keys WHERE key = ?", (key,)
+                ).fetchone()
+                if previous is not None:
+                    if previous["fingerprint"] != fingerprint:
+                        raise ImportConflict
+                    return self._get_import(connection, previous["import_id"]), False
+
+            import_id = self._record_import(connection, filename, students)
+            if retry is not None:
+                connection.execute(
+                    "INSERT INTO dataset_import_keys (key, fingerprint, import_id) VALUES (?, ?, ?)",
+                    (*retry, import_id),
+                )
+            return self._get_import(connection, import_id), True
 
     def list_imports(self, offset: int, limit: int):
         with self.connect() as connection:
