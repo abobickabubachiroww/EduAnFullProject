@@ -43,7 +43,7 @@
         <div class="col-12 col-md-6 q-col-gutter-md"></div>
         <div class="col-6 col-md-3">
           <StatCard
-            title="Студентов в зоне риска(>50%)"
+            title="Студентов в зоне риска"
             :value="risk_students"
             tone="warning"
             icon="warning_amber"
