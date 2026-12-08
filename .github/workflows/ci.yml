@@ -1,0 +1,66 @@
+name: EduAnalytics CI/CD
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+jobs:
+  backend_tests:
+    name: Backend tests
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Build backend image
+        run: docker build -t eduanalytics-backend:test ./backend
+
+      - name: Run backend tests
+        run: docker run --rm eduanalytics-backend:test python -m unittest discover -s tests -v
+
+  build_and_push:
+    name: Build and push Docker images
+    runs-on: ubuntu-latest
+    needs: backend_tests
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+
+    permissions:
+      contents: read
+      packages: write
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Login to GitHub Container Registry
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build and push backend
+        uses: docker/build-push-action@v6
+        with:
+          context: ./backend
+          push: true
+          tags: |
+            ghcr.io/abobickabubachiroww/eduanalytics-backend:latest
+            ghcr.io/abobickabubachiroww/eduanalytics-backend:${{ github.sha }}
+
+      - name: Build and push frontend
+        uses: docker/build-push-action@v6
+        with:
+          context: ./frontend
+          push: true
+          tags: |
+            ghcr.io/abobickabubachiroww/eduanalytics-frontend:latest
+            ghcr.io/abobickabubachiroww/eduanalytics-frontend:${{ github.sha }}
