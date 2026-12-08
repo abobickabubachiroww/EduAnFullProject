@@ -27,7 +27,7 @@
         <div class="col-6 col-md-3">
           <StatCard
             class="full-height"
-            title="Всего студентов"
+            title="Всего студентов222"
             :value="total_students"
             icon="people"
           />

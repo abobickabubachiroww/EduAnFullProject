@@ -1,8 +1,6 @@
 services:
   backend:
-    build:
-      context: ./backend
-      dockerfile: Dockerfile
+    image: ghcr.io/abobickabubachiroww/eduanalytics-backend:latest
     container_name: eduanalytics-backend
     ports:
       - '8000:8000'
@@ -21,9 +19,7 @@ services:
       start_period: 60s
 
   frontend:
-    build:
-      context: ./frontend
-      dockerfile: Dockerfile
+    image: ghcr.io/abobickabubachiroww/eduanalytics-frontend:latest
     container_name: eduanalytics-frontend
     ports:
       - '8081:80'
