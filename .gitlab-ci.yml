@@ -2,10 +2,25 @@
   - test
   - build
 
+<<<<<<< HEAD
 backend_tests:
   stage: test
   tags:
     - windows-docker
+=======
+variables:
+  DOCKER_HOST: tcp://docker:2376
+  DOCKER_TLS_CERTDIR: '/certs'
+  DOCKER_TLS_VERIFY: '1'
+  DOCKER_CERT_PATH: '$DOCKER_TLS_CERTDIR/client'
+
+backend_tests:
+  stage: test
+  image: docker:27.5.1-cli
+  services:
+    - name: docker:27.5.1-dind
+      alias: docker
+>>>>>>> 4f9b9219408b00c74da1a97974946770a9509134
   script:
     - docker info
     - docker build -t eduanalytics-backend:test ./backend
@@ -13,6 +28,7 @@ backend_tests:
 
 build_and_push:
   stage: build
+<<<<<<< HEAD
   tags:
     - windows-docker
   needs:
@@ -25,5 +41,22 @@ build_and_push:
     - docker push "$env:CI_REGISTRY_IMAGE/backend:latest"
     - docker push "$env:CI_REGISTRY_IMAGE/frontend:$env:CI_COMMIT_SHORT_SHA"
     - docker push "$env:CI_REGISTRY_IMAGE/frontend:latest"
+=======
+  image: docker:27.5.1-cli
+  services:
+    - name: docker:27.5.1-dind
+      alias: docker
+  needs:
+    - backend_tests
+  script:
+    - docker info
+    - echo "$CI_REGISTRY_PASSWORD" | docker login "$CI_REGISTRY" -u "$CI_REGISTRY_USER" --password-stdin
+    - docker build -t "$CI_REGISTRY_IMAGE/backend:$CI_COMMIT_SHORT_SHA" -t "$CI_REGISTRY_IMAGE/backend:latest" ./backend
+    - docker build -t "$CI_REGISTRY_IMAGE/frontend:$CI_COMMIT_SHORT_SHA" -t "$CI_REGISTRY_IMAGE/frontend:latest" ./frontend
+    - docker push "$CI_REGISTRY_IMAGE/backend:$CI_COMMIT_SHORT_SHA"
+    - docker push "$CI_REGISTRY_IMAGE/backend:latest"
+    - docker push "$CI_REGISTRY_IMAGE/frontend:$CI_COMMIT_SHORT_SHA"
+    - docker push "$CI_REGISTRY_IMAGE/frontend:latest"
+>>>>>>> 4f9b9219408b00c74da1a97974946770a9509134
   rules:
     - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH'
