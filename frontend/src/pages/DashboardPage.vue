@@ -3,7 +3,10 @@
     <!-- Заголовок -->
     <div class="q-ma-sm">
       <div class="text-h5 text-weight-bold">Dashboard</div>
-      <div class="text-subtitle1 text-grey-7">Общая статистика и ключевые показатели студентов</div>
+      <div class="text-subtitle1 text-grey-7">
+        Общая статистика и ключевые показатели студентов ЦПИ-41а
+      </div>
+      <div class="text-subtitle1 text-grey-7">Вагнеров И.А.</div>
     </div>
     <div class="q-mr-lg">
       <searchForm @submit="loadDashboard" />

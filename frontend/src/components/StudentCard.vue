@@ -35,7 +35,7 @@
         <span class="text-weight-medium" :class="gpaClass">{{ student.CGPA }}</span>
       </div>
       <div class="metric-row">
-        <span class="text-caption text-grey-7">Средний балл за семестр</span>
+        <span class="text-caption text-grey-7">Средний балл за курс</span>
         <span class="text-weight-medium" :class="gpaClass">{{ student.Semester_GPA }}</span>
       </div>
       <div class="metric-row">
@@ -54,7 +54,7 @@
 
     <q-card-section class="q-py-sm">
       <div class="row q-gutter-xs q-mb-xs">
-        <q-badge outline color="grey-7">{{ student.Semester }} семестр</q-badge>
+        <q-badge outline color="grey-7">{{ student.Semester }} курс</q-badge>
         <q-badge outline color="grey-7">{{ student.Age }} лет</q-badge>
         <q-badge outline color="grey-7">{{ student.Gender }}</q-badge>
       </div>
