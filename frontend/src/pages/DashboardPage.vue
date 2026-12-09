@@ -18,7 +18,7 @@
           title="Статусы студентов"
           series-name="Статус"
           :values="[normal_students, risk_students, critical_students]"
-          :categories="['Вне риска', 'В зоне риска', 'В критической зоне']"
+          :categories="['Вне зон риска', 'Средний риск', 'Высокий риск']"
           :colors="pieColors"
         />
       </div>
@@ -51,7 +51,7 @@
         </div>
         <div class="col-6 col-md-3">
           <StatCard
-            title="Критические ситуации(>75%)"
+            title="Критические ситуации"
             :value="critical_students"
             tone="negative"
             icon="crisis_alert"
