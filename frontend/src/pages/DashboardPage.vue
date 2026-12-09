@@ -27,14 +27,14 @@
         <div class="col-6 col-md-3">
           <StatCard
             class="full-height"
-            title="Всего студентов222"
+            title="Всего студентов212"
             :value="total_students"
             icon="people"
           />
         </div>
         <div class="col-6 col-md-3">
           <StatCard
-            title="Студентов вне зон риска"
+            title="Вне зон риска"
             :value="normal_students"
             tone="positive"
             icon="done_all"
@@ -43,7 +43,7 @@
         <div class="col-12 col-md-6 q-col-gutter-md"></div>
         <div class="col-6 col-md-3">
           <StatCard
-            title="Студентов в зоне риска"
+            title="Средний риск"
             :value="risk_students"
             tone="warning"
             icon="warning_amber"
@@ -51,7 +51,7 @@
         </div>
         <div class="col-6 col-md-3">
           <StatCard
-            title="Критические ситуации"
+            title="Высокий риск"
             :value="critical_students"
             tone="negative"
             icon="crisis_alert"
